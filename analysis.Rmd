@@ -1,0 +1,247 @@
+---
+title: "Gender patterns in migration from India"
+output: github_document
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+# Introduction
+
+Millions of Indians move abroad with a hope of better opportunities,
+financial security and a new life. But when it comes to choosing a
+destination, men and women seem to be taking very different routes.
+
+**Read the full story here:** [English](https://www.dw.com/a-xxx) \|
+[Hindi](https://www.dw.com/a-xxx)
+
+**Analysis:** [Kira
+Schacht](https://www.dw.com/en/kira-schacht/person-46893544)
+
+**Reporting:** [Shivangi
+Saxena](https://www.linkedin.com/in/shivangi-saxena-167979173/)
+
+- `analysis.Rmd` is the main file that contains the R code for the
+  analysis
+- `data/...` contains the raw data files used in the analysis, as well
+  as the output data
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+
+setwd('/Users/SchachtK/Library/CloudStorage/OneDrive-DeutscheWelle/_Projects/2611 india migration destination/extern')
+needs(tidyverse, readxl)
+options(scipen = 999)
+
+```
+
+# Read data
+
+Source Dataset: [UN Population Division: International Migrant Stock
+2024](https://www.un.org/development/desa/pd/content/international-migrant-stock)
+
+Definition of international migrants used in this dataset:
+
+*"From a statistical perspective, international migrants are defined by
+the intersection of two key dimensions: space and time. To be considered
+an international migrant, a person must have moved across an
+international border11 and changed his or her country of residence
+(United Nations, 1998, 2020a, 2021). In addition, a threshold, usually
+of 12 months, is used to specify the amount of time a person must have
+lived continuously in another country to be considered a migrant (United
+Nations, 2021).12 The statistical definition of an international migrant
+makes no reference to the reason for migration or to the legal
+immigration status of persons changing their country of residence."*
+
+Source: [UN DESA: International Migration and Sustainable Development,
+2024](https://desapublications.un.org/publications/international-migration-and-sustainable-development)
+
+Further data sources:
+
+- India population figures: [World Population Prospects: The 2024 Revision: Total population by sex, via UN Data Portal](https://population.un.org/dataportal/data/indicators/49/locations/356/start/1990/end/2025/table/pivotbylocation?df=401fcbbc-0a25-41b3-b77f-a60b9f5e6b87)
+- Country codes and classifications: [UN Statistics Division: M49 Classification](https://unstats.un.org/unsd/methodology/m49/)
+
+```{r}
+#population
+pop = read.csv("data/raw/unpopulation_dataportal_20261112153605.csv") %>% 
+  select(sex = Sex, year = Time, pop = Value) %>% 
+  mutate(sex = ifelse(sex == "Both sexes", "both", tolower(sex)))
+
+#country codes
+meta = read.csv("data/raw/UNSD — Methodology.csv", sep = ";") %>% 
+  select(3:12)
+
+#clean column names
+d_names = c("index","destination_name","coverage","data_type","destination_code","origin_name","origin_code",
+            "both_1990","both_1995","both_2000","both_2005","both_2010","both_2015","both_2020","both_2024",
+            "male_1990","male_1995","male_2000","male_2005","male_2010","male_2015","male_2020","male_2024",
+            "female_1990","female_1995","female_2000","female_2005","female_2010","female_2015","female_2020","female_2024")
+
+#main dataset
+d = read_excel("data/raw/undesa_pd_2024_ims_stock_by_sex_destination_and_origin.xlsx",
+               sheet = "Table 1", skip = 11,
+               col_names = d_names) %>% 
+  filter(origin_name == "India") %>% 
+  select(-1,-3,-4,-6,-7) %>% 
+  pivot_longer(3:26, names_to = c("sex","year"),
+               names_sep = "_", values_to = "value") %>% 
+  left_join(meta, by = c("destination_code" = "M49.Code"), keep = TRUE) %>% 
+  mutate(iscountry = !is.na(M49.Code),
+         year = as.integer(year))
+
+
+rm(d_names)
+```
+
+# Analysis
+
+## 1. Total number of migrants
+
+```{r}
+d_total = d %>% 
+  filter(destination_name == "World") %>% 
+  select(3:5) %>% 
+  left_join(pop, by = join_by(sex, year)) %>% 
+  group_by(year) %>% 
+  mutate(share_sex = value/ sum(value),
+         share_pop = value/sum(pop))
+
+d_total %>% 
+  select(sex, year, value) %>% filter(sex != "both") %>% 
+  pivot_wider(names_from = sex, values_from = value) %>% 
+  write.csv("data/processed/migration_total_gender_time.csv", row.names = F)
+
+d_total %>% 
+  select(sex, year, value) %>%
+  pivot_wider(names_from = sex, values_from = value) %>% 
+  mutate(percent_female = round((female/both)*100)) %>% 
+  select(-both) %>% 
+  knitr::kable(caption = "Total number of international migrants from India by sex, 1990-2024")
+```
+
+The total number of migrants from India is rising stronger than the population in India:
+
+- 18533845/6575416 = 2.818657 times as many migrants from India as in 1990
+- 1450935791/864972222 = 1.677436 times as many people in India as in 1990
+
+### Absolute number of migrants from India
+
+```{r}
+ggplot(d_total %>% filter(sex != "both"),
+       aes(x = as.character(year), y = value/10^6, fill = sex)) +
+         geom_col(stat = "identity") +
+  labs(title = "More migrants from India, around 65% are men",
+       subtitle = "Number of international migrants from India by sex",
+       x = "Year", y = "Migrants in millions") +
+  theme_minimal()
+```
+
+### Migrants compared to population of India
+
+```{r}
+ggplot(d_total %>% filter(sex != "both"), aes(x = as.character(year), y = share_pop, fill = sex)) +
+  geom_col(stat = "identity") +
+  #format as percent
+  scale_y_continuous(labels=scales::percent) +
+  labs(title = "More people from India have moved abroad since the 200s",
+       subtitle = "International migrants from India as share of population in India, by sex",
+       x = "Year", y = "Migrants in % of Indian population") +
+  theme_minimal()
+```
+
+## 2. Migration destination shares by country
+
+```{r}
+d_dest = d %>% 
+  filter(iscountry) %>% 
+  left_join(d_total %>% select(sex, year, total = value), by = join_by(sex, year)) %>%
+  mutate(share = value/total) %>% 
+  select(-value, -total) %>% 
+  pivot_wider(names_from = sex, values_from = share) %>% 
+  mutate(diff = ifelse(male >= female, male/female, -female/male))
+
+```
+
+## 3. All destinations 2024 by gender
+
+Compare relative values of men and women (% of all migrants of each
+gender) living in each country. This tells us whether a country is more
+popular among female migrants or male migrants.
+
+```{r}
+d_all_2024 = d_dest %>% 
+  filter(year == "2024") %>% 
+  select(1,12,15:18)
+
+
+write.csv(d_all_2024, "data/processed/migration_destinations_gender_2024_all.csv", row.names = F)
+
+d_all_2024 %>% select(destination_name, diff) %>% 
+  arrange(diff) %>% 
+  head %>% knitr::kable(digits = 2,
+    caption = "Top 10 most popular destination countries for female migrants from India, 2024")
+
+```
+Chile, for instance, is more then 5 times more popular among female migrants than male (i.e., the share of female migrants who live in Chile is >5 times higher than the share of male migrants who live in Chile).
+
+
+## 4. Top destination countries
+
+### 4.1 Top countries 2024 by gender
+
+```{r}
+d_top_2024 = d_dest %>% ungroup %>% 
+  filter(year == "2024") %>% 
+  filter(male >= 0.01 | female >= 0.01) %>% 
+  mutate(label = paste0(Country.or.Area," :",ISO.alpha2.Code,":"),
+         label_mobile = Country.or.Area) %>% 
+  select(label,label_mobile, male, female) %>% 
+  arrange(-female)
+
+write.csv(d_top_2024, "data/processed/migration_destinations_gender_2024_top.csv", row.names = F)
+
+d_top_2024 %>% select(-1) %>% 
+  head(10) %>% knitr::kable(digits = 2,
+    caption = "Top 10 most popular destination countries for migrants from India, 2024")
+```
+
+
+
+
+### 4.2. Top destination countries over time
+
+Get all-time top destinations: which countries have ever been in the top 5?
+
+```{r}
+top5 = d_dest %>% 
+  arrange(year, -both) %>% 
+  group_by(year) %>% 
+  slice_max(both, n = 5) %>% 
+  ungroup %>% 
+  unique(x = .$destination_name)
+
+top5
+```
+
+How have the shares of these countries developed?
+
+```{r}
+d_top5 = d_dest %>% 
+  filter(destination_name %in% top5) %>% 
+  group_by(year) %>% 
+  select(destination_name, year, both)
+
+d_top5 %>% 
+  mutate(both = both * 100) %>% 
+  pivot_wider(names_from = destination_name, values_from = both) %>%
+  write.csv("data/processed/migration_destinations_both_top5_time.csv", row.names = F)
+
+ggplot(d_top5, aes(x = year, y = both, colour = destination_name)) +
+  geom_line() + geom_point() +
+  scale_y_continuous(labels=scales::percent) +
+  labs(title = "Top destinations for migrants from India",
+       x = "Year", y = "Share of all migrants from India", colour = "") +
+  theme_minimal()+
+  theme(legend.position = "top")
+```
+
